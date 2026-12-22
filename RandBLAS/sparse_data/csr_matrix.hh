@@ -277,10 +277,10 @@ void csr_to_dense(const CSRMatrix<T, sint_t> &spmat, int64_t stride_row, int64_t
     }
     for (int64_t i = 0; i < spmat.n_rows; ++i) {
         for (int64_t ell = rowptr[i]; ell < rowptr[i+1]; ++ell) {
-            int j = colidxs[ell];
+            int64_t j = colidxs[ell];
             if (spmat.index_base == IndexBase::One)
                 j -= 1;
-            MAT(i, j) = vals[ell];
+            MAT(i, j) += vals[ell];  // Sum duplicates as in coo_to_dense.
         }
     }
     return;

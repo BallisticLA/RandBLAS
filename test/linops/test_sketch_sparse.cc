@@ -872,4 +872,39 @@ TEST_F(TestRSKSPS, sketch_eye_single) {
     sketch_eye<float>(0, 12, 5, Layout::ColMajor);
 }
 
+TEST_F(TestLSKSPS, full_unmaterialized_operator_matches_sample) {
+    SparseSkOp<double> S(SparseDist(3, 5, 1), 7);
+    test_left_submat_sketch_of_eye_sparse(1.0, S, 3, 5, 0, 0, Layout::ColMajor);
+    EXPECT_EQ(S.nnz, -1);
+}
+
+TEST_F(TestRSKSPS, full_unmaterialized_operator_matches_sample) {
+    SparseSkOp<double> S(SparseDist(5, 3, 1), 7);
+    test_right_sketch_of_eye_sparse(S, Layout::RowMajor);
+    EXPECT_EQ(S.nnz, -1);
+}
+
+TEST_F(TestLSKSPS, window_preserves_explicit_values) {
+    SparseSkOp<double> S(SparseDist(4, 6, 2), 7);
+    fill_sparse(S);
+    std::fill_n(S.vals, S.nnz, 7.0);
+    test_left_submat_sketch_of_eye_sparse(1.0, S, 3, 4, 1, 1, Layout::ColMajor);
+}
+
+TEST_F(TestLSKSPS, transposed_rectangular_data_on_both_sides) {
+    // A^T = [[2, 0, 0], [0, 0, 3]]. Use explicit selectors on either side.
+    double a[] = {2, 3}, v[] = {4, 5};
+    int64_t rows[] = {0, 2}, cols[] = {0, 1}, zeros[] = {0, 0};
+    COOMatrix<double> A(3, 2, 2, a, rows, cols);
+    SparseSkOp<double> L(SparseDist(1, 2, 1), 0, 0, 2, v, zeros, cols);
+    SparseSkOp<double> R(SparseDist(3, 1, 1), 0, 0, 2, v, rows, zeros);
+    std::vector<double> B(3, -1);
+    sketch_sparse(Layout::RowMajor, Op::NoTrans, Op::Trans, 1, 3, 2,
+                  1.0, L, 0, 0, A, 0.0, B.data(), 3);
+    EXPECT_EQ(B, (std::vector<double>{8, 0, 15}));
+    sketch_sparse(Layout::ColMajor, Op::Trans, Op::NoTrans, 2, 1, 3,
+                  1.0, A, R, 0, 0, 0.0, B.data(), 3);
+    EXPECT_EQ(B, (std::vector<double>{8, 15, 15}));
+}
+
 #endif // RandBLAS_HAS_MKL

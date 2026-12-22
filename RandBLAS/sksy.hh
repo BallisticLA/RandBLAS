@@ -65,7 +65,7 @@ inline std::vector<T> transpose_copy_to_layout(
     int64_t &ld_out
 ) {
     ld_out = (target_layout == blas::Layout::ColMajor) ? n_rows : n_cols;
-    std::vector<T> out(static_cast<size_t>(n_rows) * static_cast<size_t>(n_cols));
+    std::vector<T> out(safe_int_product(n_rows, n_cols));
     auto [irs_in,  ics_in]  = layout_to_strides(src_layout, ld_src);
     auto [irs_out, ics_out] = layout_to_strides(target_layout, ld_out);
     util::omatcopy(n_rows, n_cols, src, irs_in, ics_in, out.data(), irs_out, ics_out);
@@ -104,6 +104,22 @@ void lsksy3(
     T *B,
     int64_t ldb
 ) {
+    randblas_require(uplo == blas::Uplo::Upper || uplo == blas::Uplo::Lower);
+    validate_submat_dims(S.n_rows, S.n_cols, d, n, ro_s, co_s);
+    if (layout == blas::Layout::ColMajor) {
+        randblas_require(lda >= n);
+        randblas_require(ldb >= d);
+    } else {
+        randblas_require(lda >= n);
+        randblas_require(ldb >= n);
+    }
+
+    if (d == 0 || n == 0) return;
+    if (alpha == T(0)) {
+        util::lascl(layout, d, n, beta, B, ldb);
+        return;
+    }
+
     constexpr bool maybe_denseskop = !std::is_same_v<std::remove_cv_t<DenseSkOp>, BLASFriendlyOperator<T>>;
     if constexpr (maybe_denseskop) {
         if (!S.buff) {
@@ -113,14 +129,6 @@ void lsksy3(
         }
     }
     randblas_require( S.buff != nullptr );
-    validate_submat_dims(S.n_rows, S.n_cols, d, n, ro_s, co_s);
-    if (layout == blas::Layout::ColMajor) {
-        randblas_require(lda >= n);
-        randblas_require(ldb >= d);
-    } else {
-        randblas_require(lda >= n);
-        randblas_require(ldb >= n);
-    }
 
     auto [pos, lds] = offset_and_ldim(S.layout, S.n_rows, S.n_cols, ro_s, co_s);
     T* S_ptr = &S.buff[pos];
@@ -165,6 +173,22 @@ void rsksy3(
     T *B,
     int64_t ldb
 ) {
+    randblas_require(uplo == blas::Uplo::Upper || uplo == blas::Uplo::Lower);
+    validate_submat_dims(S.n_rows, S.n_cols, n, d, ro_s, co_s);
+    if (layout == blas::Layout::ColMajor) {
+        randblas_require(lda >= n);
+        randblas_require(ldb >= n);
+    } else {
+        randblas_require(lda >= n);
+        randblas_require(ldb >= d);
+    }
+
+    if (d == 0 || n == 0) return;
+    if (alpha == T(0)) {
+        util::lascl(layout, n, d, beta, B, ldb);
+        return;
+    }
+
     constexpr bool maybe_denseskop = !std::is_same_v<std::remove_cv_t<DenseSkOp>, BLASFriendlyOperator<T>>;
     if constexpr (maybe_denseskop) {
         if (!S.buff) {
@@ -174,14 +198,6 @@ void rsksy3(
         }
     }
     randblas_require( S.buff != nullptr );
-    validate_submat_dims(S.n_rows, S.n_cols, n, d, ro_s, co_s);
-    if (layout == blas::Layout::ColMajor) {
-        randblas_require(lda >= n);
-        randblas_require(ldb >= n);
-    } else {
-        randblas_require(lda >= n);
-        randblas_require(ldb >= d);
-    }
 
     auto [pos, lds] = offset_and_ldim(S.layout, S.n_rows, S.n_cols, ro_s, co_s);
     T* S_ptr = &S.buff[pos];
@@ -233,6 +249,7 @@ void lsksys(
     T *B,
     int64_t ldb
 ) {
+    randblas_require(uplo == blas::Uplo::Upper || uplo == blas::Uplo::Lower);
     validate_submat_dims(S.n_rows, S.n_cols, d, n, ro_s, co_s);
     if (layout == blas::Layout::ColMajor) {
         randblas_require(lda >= n);
@@ -242,8 +259,9 @@ void lsksys(
         randblas_require(ldb >= n);
     }
 
+    if (d == 0 || n == 0) return;
     util::lascl(layout, d, n, beta, B, ldb);
-    if (alpha == T(0)) return;
+    if (alpha == T(0) || S.nnz == 0) return;
 
     if (S.nnz < 0) {
         // Sample only the requested window rather than materializing all of S.
@@ -287,6 +305,7 @@ void rsksys(
     T *B,
     int64_t ldb
 ) {
+    randblas_require(uplo == blas::Uplo::Upper || uplo == blas::Uplo::Lower);
     validate_submat_dims(S.n_rows, S.n_cols, n, d, ro_s, co_s);
     if (layout == blas::Layout::ColMajor) {
         randblas_require(lda >= n);
@@ -296,8 +315,9 @@ void rsksys(
         randblas_require(ldb >= d);
     }
 
+    if (d == 0 || n == 0) return;
     util::lascl(layout, n, d, beta, B, ldb);
-    if (alpha == T(0)) return;
+    if (alpha == T(0) || S.nnz == 0) return;
 
     if (S.nnz < 0) {
         // Sample only the requested window rather than materializing all of S.

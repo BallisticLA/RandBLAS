@@ -589,3 +589,25 @@ TEST_F(TestSketchSymmetric, legacy_overloads_agree_with_uplo_overloads) {
     );
     if (!msg2.empty()) FAIL() << msg2;
 }
+
+TEST_F(TestSketchSymmetric, empty_explicit_operator_scales_output) {
+    SparseSkOp<double> S(SparseDist(2, 2, 1), 0, 0, 0, nullptr, nullptr, nullptr);
+    const double *A = nullptr;
+    std::vector<double> B = {1, 2, 3, 4};
+    RandBLAS::sketch_symmetric(Layout::ColMajor, Uplo::Upper, 1.0, S, A, 2, -2.0, B.data(), 2);
+    EXPECT_EQ(B, (std::vector<double>{-2, -4, -6, -8}));
+    RandBLAS::sketch_symmetric(Layout::ColMajor, Uplo::Lower, 1.0, A, 2, S, 0.0, B.data(), 2);
+    EXPECT_EQ(B, (std::vector<double>{0, 0, 0, 0}));
+}
+
+TEST_F(TestSketchSymmetric, zero_alpha_and_empty_windows_skip_sampling) {
+    DenseSkOp<double> S(DenseDist(3, 3), 4);
+    const double *A = nullptr;
+    std::vector<double> B = {1, 2, 3, 4};
+    RandBLAS::sketch_symmetric(Layout::ColMajor, Uplo::Upper, 2, 2, 0.0, S, 1, 1, A, 2, -2.0, B.data(), 2);
+    EXPECT_EQ(B, (std::vector<double>{-2, -4, -6, -8}));
+    RandBLAS::sketch_symmetric(Layout::RowMajor, Uplo::Lower, 2, 0, 1.0, A, 2, S, 0, 3, 0.0, B.data(), 0);
+    EXPECT_EQ(B, (std::vector<double>{-2, -4, -6, -8}));
+    EXPECT_THROW(RandBLAS::sketch_symmetric(Layout::ColMajor, Uplo::General, 2, 2, 0.0, S, 1, 1,
+                                            A, 2, 1.0, B.data(), 2), RandBLAS::Error);
+}

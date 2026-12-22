@@ -121,6 +121,8 @@ void spsymm(
                   "RandBLAS::sparse_data::spsymm requires COO, CSR, or CSC.");
 
     // side is Left from here on: A is m-by-m, B and C are m-by-n.
+    randblas_require(uplo == blas::Uplo::Upper || uplo == blas::Uplo::Lower);
+    randblas_require(m >= 0 && n >= 0);
     randblas_require(A.index_base == IndexBase::Zero);
     randblas_require(A.n_rows == A.n_cols);
     randblas_require(A.n_rows == m);
@@ -215,6 +217,8 @@ void spsymm(
     }
 
     // side is Left from here on: A is m-by-m, B and C are m-by-n.
+    randblas_require(uplo == blas::Uplo::Upper || uplo == blas::Uplo::Lower);
+    randblas_require(m >= 0 && n >= 0);
     randblas_require(A.index_base == IndexBase::Zero);
     randblas_require(B.index_base == IndexBase::Zero);
     randblas_require(A.n_rows == A.n_cols);
@@ -237,13 +241,18 @@ void spsymm(
         return;
     }
 
-    using sint_A = typename SpMatA::index_t;
     using sint_B = typename SpMatB::index_t;
 
 #if defined(RandBLAS_HAS_MKL)
+    using sint_A = typename SpMatA::index_t;
     if constexpr (sizeof(sint_A) == sizeof(MKL_INT) && sizeof(sint_B) == sizeof(MKL_INT)) {
         // mkl_spgemm_to_dense applies beta itself.
         auto A_general = expand_symmetric_to_general(A, uplo);
+        // A can have entries exclusively in the ignored triangle.
+        if (A_general.nnz == 0) {
+            util::lascl(layout, m, n, beta, C, ldc);
+            return;
+        }
         mkl::mkl_spgemm_to_dense(
             layout, blas::Op::NoTrans, alpha, A_general, B, beta, C, ldc
         );
@@ -254,7 +263,7 @@ void spsymm(
     // Fallback: densify B into a tight buffer in the caller's layout and
     // compose through Case C, which handles beta itself.
     int64_t ldb_dense = (layout == Layout::ColMajor) ? m : n;
-    std::vector<T> B_dense(static_cast<size_t>(m) * static_cast<size_t>(n), T(0));
+    std::vector<T> B_dense(safe_int_product(m, n), T(0));
 
     if constexpr (std::is_same_v<SpMatB, COOMatrix<T, sint_B>>) {
         coo::coo_to_dense(B, layout, B_dense.data());

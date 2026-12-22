@@ -28,6 +28,7 @@
 //
 
 #include "RandBLAS/sksy.hh"
+#include "RandBLAS/testing/benchmarking.hh"
 #include <gtest/gtest.h>
 #if defined(RandBLAS_HAS_OpenMP)
 #include <omp.h>
@@ -43,6 +44,7 @@ namespace {
 
 template <typename T, typename I>
 void check_symmetric_locality() {
+    RandBLAS::testing::OpenMPSettingsGuard omp_guard;
     const T nan = std::numeric_limits<T>::quiet_NaN();
     for (int64_t n : {0, 1, 17, 65, 128, 129})
     for (int64_t d : {0, 1, 7})

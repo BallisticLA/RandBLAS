@@ -415,3 +415,38 @@ TEST_F(TestSpsymm, empty_sparse_operands_leave_beta_scaled_output) {
                                   1.0, A_one, B_empty, 0.5, C.data(), n_A);
     for (auto c : C) EXPECT_DOUBLE_EQ(c, 0.5);
 }
+
+TEST_F(TestSpsymm, sparse_rhs_sums_duplicate_entries_in_compressed_formats) {
+    // Mixed index widths force the densifying path even in MKL builds.
+    double a[] = {2.0}, b[] = {3.0, 4.0};
+    int64_t zero[] = {0};
+    int32_t ptr[] = {0, 2}, idx[] = {0, 0};
+    COOMatrix<double> A(1, 1, 1, a, zero, zero);
+    CSRMatrix<double, int32_t> B(1, 1, 2, b, ptr, idx);
+    for (auto side : {Side::Left, Side::Right}) {
+        double c = 0;
+        RandBLAS::sparse_data::spsymm(Layout::ColMajor, side, Uplo::Upper, 1, 1,
+                                      1.0, A, B, 0.0, &c, 1);
+        EXPECT_EQ(c, 14.0);
+    }
+}
+
+TEST_F(TestSpsymm, empty_selected_triangle_scales_output) {
+    double v[] = {3.0};
+    int64_t row[] = {1}, col[] = {0};
+    COOMatrix<double> A(2, 2, 1, v, row, col);
+    COOMatrix<double> B(2, 1, 1, v, row, col);
+    std::vector<double> C = {1, 2, 7};
+    RandBLAS::sparse_data::spsymm(Layout::ColMajor, Side::Left, Uplo::Upper, 2, 1,
+                                  1.0, A, B, -2.0, C.data(), 3);
+    EXPECT_EQ(C, (std::vector<double>{-2, -4, 7}));
+}
+
+TEST_F(TestSpsymm, general_is_not_a_stored_triangle) {
+    COOMatrix<double> A(1, 1);
+    double b = 1, c = 2;
+    EXPECT_THROW(RandBLAS::as_symmetric(A, Uplo::General), RandBLAS::Error);
+    EXPECT_THROW(RandBLAS::spsymm(Layout::ColMajor, Uplo::General, 1, 1.0, A, &b, 1, 0.0, &c, 1),
+                 RandBLAS::Error);
+    EXPECT_EQ(c, 2);
+}

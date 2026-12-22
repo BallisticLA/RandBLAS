@@ -34,6 +34,7 @@
 #include "RandBLAS/exceptions.hh"
 #include "RandBLAS/util.hh"
 #include "RandBLAS/sparse_skops.hh"
+#include "RandBLAS/sparse_data/coo_spmm_impl.hh"
 
 
 namespace RandBLAS::sparse_data {
@@ -323,6 +324,22 @@ void rsksp3(
     return;
 }
 
+// SpGEMM needs a standalone matrix for the requested window. Sample only
+// implicit operators. For an explicit operator the caller's buffers define S.
+template <typename T, typename RNG, SignedInteger sint_t>
+COOMatrix<T, sint_t> sparse_sketch_window(
+    const SparseSkOp<T, RNG, sint_t> &S, int64_t rows, int64_t cols, int64_t ro, int64_t co
+) {
+    if (S.nnz < 0)
+        return sparse::submatrix_as_coo(S, rows, cols, ro, co);
+    if (S.nnz == 0)
+        return COOMatrix<T, sint_t>(rows, cols);
+    auto view = sparse::coo_view_of_skop(S);
+    if (rows == S.n_rows && cols == S.n_cols)
+        return view;
+    return coo::restrict_to_window(view, rows, cols, ro, co);
+}
+
 // MARK: LSKSPS
 
 // =============================================================================
@@ -346,10 +363,7 @@ void rsksp3(
 // (ro_a == co_a == 0; spgemm has nothing to extract a submatrix into without
 // first copying A, which this PR does not do), and op(A) is folded into a
 // transpose *view* of A (A.transpose(), the same lightweight technique
-// spsymm_dispatch.hh's Case D uses) rather than passed as a flag. S keeps
-// full submatrix support: submatrix_as_coo / coo_view_of_skop already build
-// exactly the owning or non-owning COOMatrix window spgemm's first operand
-// needs, mirroring how LSKGES handles a SparseSkOp against a dense operand.
+// spsymm_dispatch.hh uses) rather than passed as a flag.
 template <typename T, SparseMatrix SpMat, typename RNG, SignedInteger sint_t>
 void lsksps(
     blas::Layout layout,
@@ -373,7 +387,8 @@ void lsksps(
     randblas_require(A.index_base == IndexBase::Zero);
     auto [rows_submat_S, cols_submat_S] = dims_before_op(d, m, opS);
     validate_submat_dims(S.n_rows, S.n_cols, rows_submat_S, cols_submat_S, ro_s, co_s);
-    randblas_require(A.n_rows == m && A.n_cols == n);
+    auto [rows_A, cols_A] = dims_before_op(m, n, opA);
+    randblas_require(A.n_rows == rows_A && A.n_cols == cols_A);
     if (layout == blas::Layout::ColMajor) {
         randblas_require(ldb >= d);
     } else {
@@ -382,7 +397,6 @@ void lsksps(
 
     if (d == 0 || n == 0)
         return;
-    bool full_operator = (S.n_rows == rows_submat_S && S.n_cols == cols_submat_S && ro_s == 0 && co_s == 0);
     if (alpha == T(0) || A.nnz == 0) {
         RandBLAS::util::lascl(layout, d, n, beta, B, ldb);
         return;
@@ -391,9 +405,7 @@ void lsksps(
     // A submatrix of S must be materialized to know its nnz (there is no
     // cheap structural check for a windowed operator), so this second empty
     // check runs after building Scoo rather than before.
-    COOMatrix<T, sint_t> Scoo = full_operator
-        ? RandBLAS::sparse::coo_view_of_skop(S)
-        : RandBLAS::sparse::submatrix_as_coo(S, rows_submat_S, cols_submat_S, ro_s, co_s);
+    auto Scoo = sparse_sketch_window(S, rows_submat_S, cols_submat_S, ro_s, co_s);
     if (Scoo.nnz == 0) {
         RandBLAS::util::lascl(layout, d, n, beta, B, ldb);
         return;
@@ -448,7 +460,8 @@ void rsksps(
     randblas_require(A.index_base == IndexBase::Zero);
     auto [rows_submat_S, cols_submat_S] = dims_before_op(n, d, opS);
     validate_submat_dims(S.n_rows, S.n_cols, rows_submat_S, cols_submat_S, ro_s, co_s);
-    randblas_require(A.n_rows == m && A.n_cols == n);
+    auto [rows_A, cols_A] = dims_before_op(m, n, opA);
+    randblas_require(A.n_rows == rows_A && A.n_cols == cols_A);
     if (layout == blas::Layout::ColMajor) {
         randblas_require(ldb >= m);
     } else {
@@ -462,10 +475,7 @@ void rsksps(
         return;
     }
 
-    bool full_operator = (S.n_rows == rows_submat_S && S.n_cols == cols_submat_S && ro_s == 0 && co_s == 0);
-    COOMatrix<T, sint_t> Scoo = full_operator
-        ? RandBLAS::sparse::coo_view_of_skop(S)
-        : RandBLAS::sparse::submatrix_as_coo(S, rows_submat_S, cols_submat_S, ro_s, co_s);
+    auto Scoo = sparse_sketch_window(S, rows_submat_S, cols_submat_S, ro_s, co_s);
     if (Scoo.nnz == 0) {
         RandBLAS::util::lascl(layout, m, d, beta, B, ldb);
         return;

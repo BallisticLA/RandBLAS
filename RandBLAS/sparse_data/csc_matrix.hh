@@ -276,7 +276,7 @@ void csc_to_dense(const CSCMatrix<T, sint_t> &spmat, int64_t stride_row, int64_t
             int64_t i = spmat.rowidxs[ell];
             if (spmat.index_base == IndexBase::One)
                 i -= 1;
-            MAT(i, j) = spmat.vals[ell];
+            MAT(i, j) += spmat.vals[ell];  // Sum duplicates as in coo_to_dense.
         }
     }
     return;

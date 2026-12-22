@@ -71,6 +71,7 @@
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <string>
 #include <vector>
@@ -95,7 +96,7 @@ namespace bench = RandBLAS::testing;
 // ============================================================================
 
 void make_dense_symmetric(int64_t n, std::vector<T>& A, uint64_t seed) {
-    A.assign(static_cast<size_t>(n) * n, T(0));
+    A.assign(RandBLAS::safe_int_product(n, n), T(0));
     // std::mt19937_64 rather than a RandBLAS sampler: A is arbitrary fixed
     // input data here, not a sketching operator.
     std::mt19937_64 rng(seed);
@@ -161,6 +162,8 @@ std::pair<int64_t, int64_t> run_trials(Func&& func, int num_trials) {
 double max_rel_error(const std::vector<T>& actual, const std::vector<T>& expect) {
     double err = 0.0;
     for (size_t i = 0; i < expect.size(); ++i) {
+        if (!std::isfinite(actual[i]) || !std::isfinite(expect[i]))
+            return std::numeric_limits<double>::infinity();
         double scale = std::max(1.0, std::abs(static_cast<double>(expect[i])));
         err = std::max(err, std::abs(static_cast<double>(actual[i] - expect[i])) / scale);
     }
@@ -181,7 +184,7 @@ void print_row(const std::string& name, int64_t min_us, int64_t med_us, int64_t 
 // run_config: one (n_A, d, density) point. Every method writes its own copy
 // of C, is checked against the dense blas::symm reference, and is then timed.
 // ============================================================================
-void run_config(int64_t n_A, int64_t d, double density, int num_trials) {
+bool run_config(int64_t n_A, int64_t d, double density, int num_trials) {
     uint64_t seed = 12345;
     Layout layout = Layout::ColMajor;
     T alpha = T(1.0), beta = T(0.0);
@@ -195,17 +198,21 @@ void run_config(int64_t n_A, int64_t d, double density, int num_trials) {
               << ", density=" << std::setprecision(4) << density
               << " (min + median over " << num_trials << " trials) ---\n";
 
-    std::vector<T> A_full(static_cast<size_t>(n_A) * n_A);
+    std::vector<T> A_full(RandBLAS::safe_int_product(n_A, n_A));
     make_dense_symmetric(n_A, A_full, seed);
     sparsify_upper_then_mirror(n_A, A_full, density, seed + 1);
 
+    if (std::all_of(A_full.begin(), A_full.end(), [](T x) { return x == T(0); })) {
+        std::cerr << "The sample is empty. Increase n_A or density.\n";
+        return false;
+    }
     SpMat A_csr_upper = build_csr_upper_only(n_A, A_full);
     SpMat A_csr_full  = build_csr_both_triangles(n_A, A_full);
 
     std::cout << "  upper-triangle nnz = " << A_csr_upper.rowptr[n_A]
               << " (full = " << A_csr_full.rowptr[n_A] << ")\n";
 
-    std::vector<T> B(static_cast<size_t>(n_A) * d);
+    std::vector<T> B(RandBLAS::safe_int_product(n_A, d));
     {
         std::mt19937_64 rng(seed + 2);
         std::uniform_real_distribution<T> uni(-1.0, 1.0);
@@ -213,7 +220,7 @@ void run_config(int64_t n_A, int64_t d, double density, int num_trials) {
     }
 
     // Dense blas::symm reference output (also the timed dense baseline).
-    std::vector<T> C_ref(static_cast<size_t>(n_A) * d, T(0));
+    std::vector<T> C_ref(RandBLAS::safe_int_product(n_A, d), T(0));
     blas::symm(layout, Side::Left, Uplo::Upper, n_A, d,
                alpha, A_full.data(), n_A, B.data(), n_A, beta, C_ref.data(), n_A);
 
@@ -223,7 +230,7 @@ void run_config(int64_t n_A, int64_t d, double density, int num_trials) {
               << std::setw(10) << "med(us)"
               << std::setw(10) << "ratio" << "  check\n";
 
-    std::vector<T> C(static_cast<size_t>(n_A) * d, T(0));
+    std::vector<T> C(RandBLAS::safe_int_product(n_A, d), T(0));
 
     // 1. One-triangle storage through RandBLAS::spsymm.
     RandBLAS::spsymm(layout, Uplo::Upper, d,
@@ -273,7 +280,7 @@ void run_config(int64_t n_A, int64_t d, double density, int num_trials) {
     // Reference for the sketching comparison: the GEMM-forwarding
     // sketch_general result (reads the full symmetric matrix, so it is the
     // trusted baseline; the check below is SYMM-path vs GEMM-path agreement).
-    std::vector<T> C_sk_ref(static_cast<size_t>(n_A) * d, T(0));
+    std::vector<T> C_sk_ref(RandBLAS::safe_int_product(n_A, d), T(0));
     RandBLAS::sketch_general(layout, Op::NoTrans, Op::NoTrans, n_A, d, n_A,
                              alpha, A_full.data(), n_A, S, 0, 0, beta, C_sk_ref.data(), n_A);
 
@@ -300,6 +307,7 @@ void run_config(int64_t n_A, int64_t d, double density, int num_trials) {
     print_row("sketch_general (GEMM path)",        s2_min, s2_med, s1_min, true);
 
     std::cout << "\n";
+    return ok1 && ok2 && ok3;
 }
 
 
@@ -341,22 +349,22 @@ int main(int argc, char** argv) {
                   << ", effective " << bench::effective_threads(requested_threads) << ")";
     std::cout << "\n\n";
 
-    if (args.size() >= 3) {
+    if (args.size() == 3 || args.size() == 4) {
         int64_t n_A = std::atoll(args[0].c_str());
         int64_t d   = std::atoll(args[1].c_str());
         double density = std::atof(args[2].c_str());
         int num_trials = (args.size() >= 4) ? std::atoi(args[3].c_str()) : 10;
-        if (n_A <= 0 || d <= 0 || density <= 0.0 || density > 1.0 || num_trials <= 0) {
+        if (n_A <= 0 || d <= 0 || !std::isfinite(density) || density <= 0.0 || density > 1.0 || num_trials <= 0) {
             std::cerr << "Invalid configuration. Expected positive n_A, d, trials and density in (0, 1].\n";
             print_usage(argv[0]);
             return 1;
         }
-        run_config(n_A, d, density, num_trials);
+        if (!run_config(n_A, d, density, num_trials)) return 1;
     } else if (args.empty()) {
         int num_trials = 10;
         std::cout << "Default sweep (n_A in {500, 1000, 2000}, d=200, density=0.05)\n\n";
         for (int64_t n_A : {500, 1000, 2000}) {
-            run_config(n_A, /*d=*/200, /*density=*/0.05, num_trials);
+            if (!run_config(n_A, /*d=*/200, /*density=*/0.05, num_trials)) return 1;
         }
     } else {
         std::cerr << "Invalid configuration. Expected zero or 3-4 positional arguments.\n";

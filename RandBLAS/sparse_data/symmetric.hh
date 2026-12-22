@@ -65,8 +65,8 @@ namespace RandBLAS::sparse_data {
 /// that a bare :math:`\ttt{SparseMatrix}` cannot bind to, since ``spmm`` /
 /// ``spgemm`` always treat a bare :math:`\ttt{SparseMatrix}` as general. The
 /// wrapper type is intentionally separate from the :math:`\ttt{SparseMatrix}`
-/// concept so passing a symmetric matrix to ``spmm`` without the wrapper
-/// fails to compile rather than silently dropping the opposite triangle.
+/// concept. Passing the underlying matrix directly to general ``spmm``
+/// uses exactly the entries stored in it.
 ///
 /// The wrapper is non-owning: it holds a reference to :math:`A`, not a copy.
 /// Keep the named object alive for the lifetime of the wrapper. Wrapping a
@@ -91,6 +91,7 @@ struct Symmetric {
     Symmetric(const SpMat& A_in, blas::Uplo uplo_in) :
         A(A_in), uplo(uplo_in), n_rows(A_in.n_rows), n_cols(A_in.n_cols) {
         randblas_require(A_in.n_rows == A_in.n_cols);
+        randblas_require(uplo == blas::Uplo::Upper || uplo == blas::Uplo::Lower);
     }
 
     // Binding a temporary would dangle at the end of the statement. The
@@ -137,6 +138,7 @@ Symmetric<SpMat> as_symmetric(const SpMat&& A, blas::Uplo uplo) = delete;
 template <SparseMatrix SpMat, typename T = typename SpMat::scalar_t,
           typename sint_t = typename SpMat::index_t>
 COOMatrix<T, sint_t> expand_symmetric_to_general(const SpMat& A, blas::Uplo uplo) {
+    randblas_require(uplo == blas::Uplo::Upper || uplo == blas::Uplo::Lower);
     randblas_require(A.n_rows == A.n_cols);
     randblas_require(A.index_base == IndexBase::Zero);
 
@@ -174,10 +176,11 @@ COOMatrix<T, sint_t> expand_symmetric_to_general(const SpMat& A, blas::Uplo uplo
     // Pass 2: fill.
     COOMatrix<T, sint_t> G(A.n_rows, A.n_cols);
     if (nnz_general == 0) return G;
-    reserve_coo(nnz_general, G);
+    G.reserve(nnz_general);
     int64_t q = 0;
-    auto emit_entry = [&](int64_t i, int64_t j, T v) {
+    auto emit_entry = [&](int64_t i, int64_t j, int64_t p) {
         if (!in_triangle(i, j)) return;
+        T v = A.vals[p];
         G.rows[q] = (sint_t) i; G.cols[q] = (sint_t) j; G.vals[q] = v; ++q;
         if (i != j) {
             G.rows[q] = (sint_t) j; G.cols[q] = (sint_t) i; G.vals[q] = v; ++q;
@@ -185,15 +188,15 @@ COOMatrix<T, sint_t> expand_symmetric_to_general(const SpMat& A, blas::Uplo uplo
     };
     if constexpr (is_coo) {
         for (int64_t p = 0; p < A.nnz; ++p)
-            emit_entry((int64_t) A.rows[p], (int64_t) A.cols[p], A.vals[p]);
+            emit_entry((int64_t) A.rows[p], (int64_t) A.cols[p], p);
     } else if constexpr (is_csr) {
         for (int64_t i = 0; i < A.n_rows; ++i)
             for (int64_t p = A.rowptr[i]; p < A.rowptr[i+1]; ++p)
-                emit_entry(i, (int64_t) A.colidxs[p], A.vals[p]);
+                emit_entry(i, (int64_t) A.colidxs[p], p);
     } else {
         for (int64_t j = 0; j < A.n_cols; ++j)
             for (int64_t p = A.colptr[j]; p < A.colptr[j+1]; ++p)
-                emit_entry((int64_t) A.rowidxs[p], j, A.vals[p]);
+                emit_entry((int64_t) A.rowidxs[p], j, p);
     }
     return G;
 }
