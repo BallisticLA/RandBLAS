@@ -100,7 +100,7 @@ if (GTest_FOUND)
     #
     #####################################################################
 
-    set(MISC_SOURCES test_io.cc test_exceptions.cc)
+    set(MISC_SOURCES test_io.cc test_exceptions.cc test_header_hygiene.cc)
     add_executable(misc_tests ${MISC_SOURCES})
     target_link_libraries(misc_tests RandBLAS GTest::GTest GTest::Main)
     randblas_stage_runtime_dlls(misc_tests)

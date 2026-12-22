@@ -53,9 +53,6 @@
 #include <iterator>
 #include <type_traits>
 
-#define MAX(a, b) (((a) < (b)) ? (b) : (a))
-#define MIN(a, b) (((a) < (b)) ? (a) : (b))
-
 namespace RandBLAS::sparse {
 
 static inline int sparse_sampling_thread_count(
