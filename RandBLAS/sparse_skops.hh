@@ -50,6 +50,8 @@
 #include <unordered_map>
 #include <vector>
 #include <numeric>
+#include <iterator>
+#include <type_traits>
 
 #define MAX(a, b) (((a) < (b)) ? (b) : (a))
 #define MIN(a, b) (((a) < (b)) ? (a) : (b))
@@ -940,46 +942,31 @@ static_assert(SketchingOperator<SparseSkOp<double>>);
 
 template <typename SparseSkOp>
 void print_sparse(SparseSkOp const &S0) {
-    // TODO: clean up this function.
-    std::cout << "SparseSkOp information" << std::endl;
-    int64_t nnz;
-    if (S0.dist.major_axis == Axis::Short) {
-        nnz = S0.dist.vec_nnz * MAX(S0.dist.n_rows, S0.dist.n_cols);
-        std::cout << "\tSASO: short-axis-sparse operator" << std::endl;
-    } else {
-        nnz = S0.dist.vec_nnz * MIN(S0.dist.n_rows, S0.dist.n_cols);
-        std::cout << "\tLASO: long-axis-sparse operator" << std::endl;
-    }
-    std::cout << "\tn_rows = " << S0.dist.n_rows << std::endl;
-    std::cout << "\tn_cols = " << S0.dist.n_cols << std::endl;
-    if (S0.rows != nullptr) {
-        std::cout << "\tvector of row indices\n\t\t";
-        for (int64_t i = 0; i < nnz; ++i) {
-            std::cout << S0.rows[i] << ", ";
+    using std::cout;
+    constexpr auto tab = '\t';
+    cout << "SparseSkOp information\n";
+    cout << tab << (S0.dist.major_axis == Axis::Short
+        ? "SASO: short-axis-sparse operator"
+        : "LASO: long-axis-sparse operator") << '\n';
+    cout << tab << "n_rows = " << S0.dist.n_rows << '\n';
+    cout << tab << "n_cols = " << S0.dist.n_cols << '\n';
+
+    int64_t nnz = S0.dist.full_nnz;
+    auto print_array = [&](const char* label, auto* ptr) {
+        cout << tab << label;
+        if (ptr != nullptr) {
+            cout << "\n" << tab << tab;
+            using value_t = std::remove_cvref_t<decltype(*ptr)>;
+            std::copy(ptr, ptr + nnz, std::ostream_iterator<value_t>(cout, ", "));
+            // ^ That prints a comma separated sequence to cout.
+        } else {
+            cout << " is the null pointer.";
         }
-    } else {
-        std::cout << "\trows is the null pointer.\n\t\t";
-    }
-    std::cout << std::endl;
-    if (S0.cols != nullptr) {
-        std::cout << "\tvector of column indices\n\t\t";
-        for (int64_t i = 0; i < nnz; ++i) {
-            std::cout << S0.cols[i] << ", ";
-        }
-    } else {
-        std::cout << "\tcols is the null pointer.\n\t\t";
-    }
-    std::cout << std::endl;
-    if (S0.vals != nullptr) {
-        std::cout << "\tvector of values\n\t\t";
-        for (int64_t i = 0; i < nnz; ++i) {
-            std::cout << S0.vals[i] << ", ";
-        }
-    } else {
-        std::cout << "\tvals is the null pointer.\n\t\t";
-    }
-    std::cout << std::endl;
-    return;
+        cout << '\n';
+    };
+    print_array("vector of row indices",    S0.rows);
+    print_array("vector of column indices", S0.cols);
+    print_array("vector of values",         S0.vals);
 }
 
 } // end namespace RandBLAS
