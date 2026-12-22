@@ -263,8 +263,8 @@ namespace RandBLAS::sparse_data::csr {
 using namespace RandBLAS::sparse_data;
 using blas::Layout;
 
-template <typename T>
-void csr_to_dense(const CSRMatrix<T> &spmat, int64_t stride_row, int64_t stride_col, T *mat) {
+template <typename T, SignedInteger sint_t = int64_t>
+void csr_to_dense(const CSRMatrix<T, sint_t> &spmat, int64_t stride_row, int64_t stride_col, T *mat) {
     randblas_require(spmat.index_base == IndexBase::Zero);
     auto rowptr  = spmat.rowptr;
     auto colidxs = spmat.colidxs;
@@ -277,17 +277,17 @@ void csr_to_dense(const CSRMatrix<T> &spmat, int64_t stride_row, int64_t stride_
     }
     for (int64_t i = 0; i < spmat.n_rows; ++i) {
         for (int64_t ell = rowptr[i]; ell < rowptr[i+1]; ++ell) {
-            int j = colidxs[ell];
+            int64_t j = colidxs[ell];
             if (spmat.index_base == IndexBase::One)
                 j -= 1;
-            MAT(i, j) = vals[ell];
+            MAT(i, j) += vals[ell];  // Sum duplicates as in coo_to_dense.
         }
     }
     return;
 }
 
-template <typename T>
-void csr_to_dense(const CSRMatrix<T> &spmat, Layout layout, T *mat) {
+template <typename T, SignedInteger sint_t = int64_t>
+void csr_to_dense(const CSRMatrix<T, sint_t> &spmat, Layout layout, T *mat) {
     if (layout == Layout::ColMajor) {
         csr_to_dense(spmat, 1, spmat.n_rows, mat);
     } else {
