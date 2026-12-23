@@ -243,20 +243,33 @@ T power_iterations(int64_t n, FUNC &A, T* v, T tol, T failure_prob) {
     return lambda;
 }
 
-template <typename T, typename FUNC, typename RNG>
-std::pair<T, RNGState<RNG>> power_method(int64_t n, FUNC &A, T* v, T tol, T failure_prob, const RNGState<RNG> &state) {
-    auto next_state = RandBLAS::fill_dense_unpacked(blas::Layout::ColMajor, {n, 1}, n, 1, 0, 0, v, state);
-    T lambda = power_iterations(n, A, v, tol, failure_prob);
-    return {lambda, next_state};
+// Fills v with n standard normal draws by the Box-Muller transform of uniform numbers built from the
+// engine's raw output. A standard engine such as std::mt19937 produces the same bits on every platform
+// (std::normal_distribution does not), so the draws are the same everywhere up to rounding in log, sqrt and
+// cos. The engine must return 32 random bits per call, as std::mt19937 does.
+template <typename T, std::uniform_random_bit_generator URBG>
+void fill_standard_normal(int64_t n, T* v, URBG &engine) {
+    static_assert(URBG::min() == 0 && URBG::max() == 0xFFFFFFFFu, "the engine must return 32 random bits per call");
+    // A uniform number in (0, 1) with 53 random bits, never 0 or 1.
+    auto uniform = [&engine]() {
+        uint64_t hi = engine() >> 5, lo = engine() >> 6;
+        return ((double) ((hi << 26) | lo) + 0.5) / 9007199254740992.0;
+    };
+    const double two_pi = 6.283185307179586;
+    for (int64_t i = 0; i < n; i += 2) {
+        double r = std::sqrt(-2.0 * std::log(uniform()));
+        double theta = two_pi * uniform();
+        v[i] = (T) (r * std::cos(theta));
+        if (i + 1 < n)
+            v[i + 1] = (T) (r * std::sin(theta));
+    }
 }
 
-// Draws the start vector with the standard library, so that statistical tests of
-// RandBLAS' samplers do not rely on those samplers to check themselves.
+// Runs the power method from a standard normal start vector drawn with engine, so that statistical tests of
+// RandBLAS' samplers do not rely on those samplers to check themselves. v is overwritten with the last iterate.
 template <typename T, typename FUNC, std::uniform_random_bit_generator URBG>
 T power_method(int64_t n, FUNC &A, T* v, T tol, T failure_prob, URBG &engine) {
-    std::normal_distribution<T> stdnormal;  // mean 0, standard deviation 1
-    for (int64_t i = 0; i < n; ++i)
-        v[i] = stdnormal(engine);
+    fill_standard_normal(n, v, engine);
     return power_iterations(n, A, v, tol, failure_prob);
 }
 
@@ -306,20 +319,8 @@ std::pair<T, T> exeigs_powermethod_impl(int64_t n, const T* A, T* eigvecs, std::
     return {lambda_max, lambda_min};
 }
 
-template <typename T, typename RNG>
-std::tuple<T, T, RNGState<RNG>> exeigs_powermethod(int64_t n, const T* A, T* eigvecs, T tol, T failure_prob, const RNGState<RNG> &state,  std::vector<T> work) {
-    RNGState<RNG> curr_state(state);
-    auto run_power_method = [n, tol, failure_prob, &curr_state](auto &F, T* v) {
-        auto [lambda, next_state] = power_method<T>(n, F, v, tol, failure_prob, curr_state);
-        curr_state = next_state;
-        return lambda;
-    };
-    auto [lambda_max, lambda_min] = exeigs_powermethod_impl<T>(n, A, eigvecs, work, run_power_method);
-    return {lambda_max, lambda_min, curr_state};
-}
-
-// Same as the RNGState overload, except the power method's start vectors come from
-// engine, a standard-library random bit generator.
+// Extremal eigenvalues of the symmetric positive definite matrix A by the power method, whose start vectors
+// come from engine (see power_method).
 template <typename T, std::uniform_random_bit_generator URBG>
 std::pair<T, T> exeigs_powermethod(int64_t n, const T* A, T* eigvecs, T tol, T failure_prob, URBG &engine, std::vector<T> work) {
     auto run_power_method = [n, tol, failure_prob, &engine](auto &F, T* v) {

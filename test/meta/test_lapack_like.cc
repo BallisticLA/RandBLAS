@@ -301,7 +301,7 @@ class TestHandrolledEigvals : public ::testing::Test {
     }
 
     template <typename T>
-    void run_power_general_posdef(int n, uint32_t key, bool std_engine = false) {
+    void run_power_general_posdef(int n, uint32_t key) {
         std::vector<T> eigvals_expect(n);
         for (int i = 0; i < n; ++i) {
             eigvals_expect[i] = 2.0 / std::sqrt((1 + (T)i));
@@ -315,18 +315,10 @@ class TestHandrolledEigvals : public ::testing::Test {
         // ^ This affects the number of iterations that will be used in the power method. That number is
         //   max{#iterations to succeed in expectation, #iterations to succeed with some probability}.
         //   Large values of p_fail (like p_fail = 0.5) just say "succeed in expectation."
-        T lambda_max, lambda_min;
-        if (std_engine) {
-            std::mt19937 engine(key + 1);
-            std::tie(lambda_max, lambda_min) = RandBLAS::testing::exeigs_powermethod(
-                n, A.data(), ourwork.data(), tol, p_fail, engine, subwork
-            );
-        } else {
-            RNGState state(key + 1);
-            std::tie(lambda_max, lambda_min, std::ignore) = RandBLAS::testing::exeigs_powermethod(
-                n, A.data(), ourwork.data(), tol, p_fail, state, subwork
-            );
-        }
+        std::mt19937 engine(key + 1);
+        auto [lambda_max, lambda_min] = RandBLAS::testing::exeigs_powermethod(
+            n, A.data(), ourwork.data(), tol, p_fail, engine, subwork
+        );
 
         std::cout << "min_comp / min_actual = " << lambda_min / eigvals_expect[n-1] << std::endl;
         std::cout << "max_comp / max_actual = " << lambda_max / eigvals_expect[0] << std::endl;
@@ -347,12 +339,6 @@ TEST_F(TestHandrolledEigvals, power_smallish) {
     run_power_general_posdef<double>(10, 0);
     run_power_general_posdef<double>(50, 0);
     run_power_general_posdef<double>(100, 0);
-}
-
-TEST_F(TestHandrolledEigvals, power_smallish_std_engine) {
-    run_power_general_posdef<double>(10, 0, true);
-    run_power_general_posdef<double>(50, 0, true);
-    run_power_general_posdef<double>(100, 0, true);
 }
 
 TEST_F(TestHandrolledEigvals, diag) {
