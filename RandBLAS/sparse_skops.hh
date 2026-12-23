@@ -948,10 +948,13 @@ void print_sparse(SparseSkOp const &S0) {
     cout << tab << "n_rows = " << S0.dist.n_rows << '\n';
     cout << tab << "n_cols = " << S0.dist.n_cols << '\n';
 
-    int64_t nnz = S0.dist.full_nnz;
+    // Only the first nnz entries are the operator; a LASO's buffers hold full_nnz, and before sampling nnz < 0.
+    int64_t nnz = S0.nnz;
     auto print_array = [&](const char* label, auto* ptr) {
         cout << tab << label;
-        if (ptr != nullptr) {
+        if (ptr != nullptr && nnz < 0) {
+            cout << " is allocated but not yet sampled.";
+        } else if (ptr != nullptr) {
             cout << "\n" << tab << tab;
             using value_t = std::remove_cvref_t<decltype(*ptr)>;
             std::copy(ptr, ptr + nnz, std::ostream_iterator<value_t>(cout, ", "));
