@@ -109,6 +109,7 @@ void _considerate_fisher_yates(
     }
     typename state_t::generator gen;
     auto ctr = state.counter;
+    // The count k can exceed the largest index by one (e.g., 128 entries with int8_t indices).
     for (int64_t j = 0; j < k; ++j) {
         auto rv = gen(ctr, state.key);
         // ^ Array of uint32's, sampled uniformly at random.
@@ -125,7 +126,8 @@ void _considerate_fisher_yates(
             vals[j] = (rv[2] % 2 == 0) ? 1.0 : -1.0;
         }
     }
-    for (int64_t i = k; i-- > 0;) {
+    // Undo the swaps in reverse order to restore the permutation for the next sample.
+    for (int64_t i = k - 1; i >= 0; --i) {
         sint_t s = samples[i];
         sint_t p = work_piv[i];
         indices[i] = indices[p];
