@@ -595,3 +595,363 @@ TEST_F(TestSampleIndices, fisher_yates_ks_skeptical)
     test_fisher_yates_kolmogorov_smirnov(100, s, 10000, 0);
     test_fisher_yates_kolmogorov_smirnov(1000, s, 1000, 0);
 }
+
+namespace {
+
+// Minimal deterministic CBRNG matching Random123's interface so tests can feed
+// exact boundary integer outputs (0, 1, midpoints, UINT_MAX) into
+// sample_indices_iid without relying on brute-force searches.
+template <typename UInt>
+struct ScriptedCBRNG {
+    using base_rng = std::conditional_t<
+        sizeof(UInt) == sizeof(uint32_t),
+        r123::Philox4x32,
+        r123::Philox4x64
+    >;
+    using ctr_type = typename base_rng::ctr_type;
+    using key_type = typename base_rng::key_type;
+
+    ctr_type operator()(ctr_type c, key_type) const {
+        constexpr UInt max_u = std::numeric_limits<UInt>::max();
+        constexpr UInt mid_u = max_u / 2;
+        if (c.v[0] == 0) {
+            return ctr_type{{UInt(0), UInt(1), mid_u, max_u}};
+        }
+        return ctr_type{{max_u, max_u - UInt(1), max_u - UInt(64), UInt(0)}};
+    }
+};
+
+template <typename T>
+void check_weights_to_cdf_exact_sums(const std::vector<int> &sums) {
+    for (int total : sums) {
+        std::vector<T> w = {T(1), T(total - 1)};
+        weights_to_cdf(2, w.data());
+        EXPECT_GE(w[0], T(0));
+        EXPECT_LE(w[0], w[1]);
+        EXPECT_EQ(w[1], T(1)) << "total = " << total;
+        EXPECT_EQ(w[0], T(1) / T(total)) << "total = " << total;
+    }
+}
+
+template <typename T, typename UInt>
+void check_extreme_cdf_sampling(int total_weight) {
+    using RNG = ScriptedCBRNG<UInt>;
+    RNGState<RNG> state;
+
+    // 2-element distribution whose sum makes sum * (1 / sum) < 1 in T.
+    {
+        std::vector<T> cdf = {T(1), T(total_weight - 1)};
+        weights_to_cdf(2, cdf.data());
+        ASSERT_EQ(cdf[1], T(1));
+
+        std::vector<int64_t> samples(8, -1);
+        sample_indices_iid(2, cdf.data(), 8, samples.data(), state);
+        for (int64_t s : samples) {
+            EXPECT_GE(s, 0);
+            EXPECT_LT(s, 2);
+        }
+        // Raw output max_u (lane 3 of counter 0 and lane 0 of counter 1) must
+        // map to the last positive-weight index, never out of bounds (2).
+        EXPECT_EQ(samples[3], 1);
+        EXPECT_EQ(samples[4], 1);
+    }
+
+    // Trailing zero weights must never be sampled, even when u01 hits 1.0.
+    {
+        std::vector<T> cdf = {T(1), T(total_weight - 1), T(0), T(0)};
+        weights_to_cdf(4, cdf.data());
+        ASSERT_EQ(cdf[1], T(1));
+        ASSERT_EQ(cdf[2], T(1));
+        ASSERT_EQ(cdf[3], T(1));
+
+        std::vector<int64_t> samples(8, -1);
+        sample_indices_iid(4, cdf.data(), 8, samples.data(), state);
+        for (int64_t s : samples) {
+            EXPECT_TRUE(s == 0 || s == 1) << "unexpected trailing-zero sample " << s;
+        }
+        EXPECT_EQ(samples[3], 1);
+        EXPECT_EQ(samples[4], 1);
+    }
+
+    // Leading zero weights must never be sampled, even when raw output is 0.
+    {
+        std::vector<T> cdf = {T(0), T(0), T(1), T(total_weight - 1)};
+        weights_to_cdf(4, cdf.data());
+        ASSERT_EQ(cdf[0], T(0));
+        ASSERT_EQ(cdf[1], T(0));
+        ASSERT_EQ(cdf[3], T(1));
+
+        std::vector<int64_t> samples(8, -1);
+        sample_indices_iid(4, cdf.data(), 8, samples.data(), state);
+        for (int64_t s : samples) {
+            EXPECT_TRUE(s == 2 || s == 3) << "unexpected leading-zero sample " << s;
+        }
+        // Raw output 0 produces u01 = 2^-(W+1) > 0, which skips leading zeros.
+        EXPECT_EQ(samples[0], 2);
+        EXPECT_EQ(samples[3], 3);
+    }
+
+    // Interior zero weight must never be sampled.
+    {
+        std::vector<T> cdf = {T(1), T(0), T(total_weight - 1)};
+        weights_to_cdf(3, cdf.data());
+        ASSERT_EQ(cdf[0], cdf[1]);
+        ASSERT_EQ(cdf[2], T(1));
+
+        std::vector<int64_t> samples(8, -1);
+        sample_indices_iid(3, cdf.data(), 8, samples.data(), state);
+        for (int64_t s : samples) {
+            EXPECT_TRUE(s == 0 || s == 2) << "unexpected interior-zero sample " << s;
+        }
+    }
+
+    // Single-element distribution (n == 1) always returns 0.
+    {
+        T cdf[1] = {T(total_weight)};
+        weights_to_cdf(1, cdf);
+        ASSERT_EQ(cdf[0], T(1));
+
+        std::vector<int64_t> samples(8, -1);
+        sample_indices_iid(1, cdf, 8, samples.data(), state);
+        for (int64_t s : samples) {
+            EXPECT_EQ(s, 0);
+        }
+    }
+}
+
+template <typename RNG>
+concept u01_generate_without_explicit_scalar = requires(
+    RNG &g, typename RNG::ctr_type c, typename RNG::key_type k
+) {
+    r123ext::u01::generate(g, c, k);
+};
+
+} // namespace
+
+TEST_F(TestSampleIndices, weights_to_cdf_exact_unit_endpoint) {
+    // Smallest integer totals where total * (1 / total) < 1 in IEEE-754.
+    check_weights_to_cdf_exact_sums<float>({41, 47, 55, 61, 82, 83, 94, 97});
+    check_weights_to_cdf_exact_sums<double>({41, 49, 98});
+}
+
+TEST_F(TestSampleIndices, weights_to_cdf_validation_errors) {
+    double w_ok[2] = {1.0, 40.0};
+    EXPECT_THROW(weights_to_cdf(0, w_ok), RandBLAS::Error);
+    EXPECT_THROW(weights_to_cdf(-1, w_ok), RandBLAS::Error);
+    EXPECT_THROW(weights_to_cdf<double>(2, nullptr), RandBLAS::Error);
+
+    // Downstream consumers (e.g., RandLAPACK RPCholesky) distinguish zero-sum
+    // and negative-entry failures by the condition substring in Error::what().
+    try {
+        double w_zero[2] = {0.0, 0.0};
+        weights_to_cdf(2, w_zero);
+        FAIL() << "expected RandBLAS::Error for zero-sum weights";
+    } catch (const RandBLAS::Error &e) {
+        EXPECT_NE(std::string(e.what()).find("sum >="), std::string::npos);
+    }
+
+    try {
+        double w_neg[2] = {1.0, -1.0};
+        weights_to_cdf(2, w_neg);
+        FAIL() << "expected RandBLAS::Error for negative weight";
+    } catch (const RandBLAS::Error &e) {
+        EXPECT_NE(std::string(e.what()).find("val >= error_if_below"), std::string::npos);
+    }
+
+    double w_nan[2] = {1.0, std::numeric_limits<double>::quiet_NaN()};
+    EXPECT_THROW(weights_to_cdf(2, w_nan), RandBLAS::Error);
+
+    double w_inf[2] = {1.0, std::numeric_limits<double>::infinity()};
+    EXPECT_THROW(weights_to_cdf(2, w_inf), RandBLAS::Error);
+
+    float w_overflow[2] = {
+        std::numeric_limits<float>::max(),
+        std::numeric_limits<float>::max()
+    };
+    EXPECT_THROW(weights_to_cdf(2, w_overflow), RandBLAS::Error);
+}
+
+TEST_F(TestSampleIndices, sample_indices_iid_extreme_outputs_and_zero_weights) {
+    check_extreme_cdf_sampling<float, uint32_t>(41);
+    check_extreme_cdf_sampling<double, uint32_t>(49);
+    check_extreme_cdf_sampling<float, uint64_t>(41);
+    check_extreme_cdf_sampling<double, uint64_t>(49);
+}
+
+TEST_F(TestSampleIndices, sample_indices_iid_preserves_direct_u01_precision) {
+    // 1. Float CDF with 32-bit counter: raw 0 maps to 2^-33 via r123::u01<float>,
+    //    which resolves a tiny positive leading probability (< 2^-24) that an
+    //    intermediate [-1, 1] -> [0, 1] conversion collapsed near 0.
+    {
+        using RNG = ScriptedCBRNG<uint32_t>;
+        RNGState<RNG> state;
+        const float p0 = std::ldexp(1.0f, -30);
+        float cdf[2] = {p0, 1.0f};
+        int64_t samples[4] = {-1, -1, -1, -1};
+        sample_indices_iid(2, cdf, 4, samples, state);
+        EXPECT_EQ(samples[0], 0); // u01<float>(0) = 2^-33 <= 2^-30
+        EXPECT_EQ(samples[1], 0); // u01<float>(1) = 3 * 2^-33 <= 2^-30
+        EXPECT_EQ(samples[2], 1); // u01<float>(mid) ~ 0.5 > 2^-30
+        EXPECT_EQ(samples[3], 1); // u01<float>(max) = 1.0 > 2^-30
+    }
+
+    // 2. Double CDF with 32-bit counter: converting directly to double preserves
+    //    all 32 bits instead of truncating through 24-bit float. Here
+    //    u01<double>(0) = 2^-33 < 2^-32 < 3 * 2^-33 = u01<double>(1).
+    {
+        using RNG = ScriptedCBRNG<uint32_t>;
+        RNGState<RNG> state;
+        const double threshold = std::ldexp(1.0, -32);
+        double cdf[2] = {threshold, 1.0};
+        int64_t samples[4] = {-1, -1, -1, -1};
+        sample_indices_iid(2, cdf, 4, samples, state);
+        EXPECT_EQ(samples[0], 0); // 2^-33 <= 2^-32
+        EXPECT_EQ(samples[1], 1); // 3 * 2^-33 > 2^-32
+        EXPECT_EQ(samples[2], 1);
+        EXPECT_EQ(samples[3], 1);
+    }
+
+    // 3. Double CDF with 64-bit counter: resolves sub-2^-53 leading weights.
+    {
+        using RNG = ScriptedCBRNG<uint64_t>;
+        RNGState<RNG> state;
+        const double p0 = std::ldexp(1.0, -60);
+        double cdf[2] = {p0, 1.0};
+        int64_t samples[4] = {-1, -1, -1, -1};
+        sample_indices_iid(2, cdf, 4, samples, state);
+        EXPECT_EQ(samples[0], 0); // u01<double>(0) = 2^-65 <= 2^-60
+        EXPECT_EQ(samples[1], 0); // u01<double>(1) = 3 * 2^-65 <= 2^-60
+        EXPECT_EQ(samples[2], 1);
+        EXPECT_EQ(samples[3], 1);
+    }
+}
+
+TEST_F(TestSampleIndices, sample_indices_iid_validation_and_edge_cases) {
+    RNGState state(123);
+    float good_cdf[2] = {1.0f / 41.0f, 1.0f};
+    int64_t samples[4] = {-1, -1, -1, -1};
+
+    EXPECT_THROW(sample_indices_iid(0, good_cdf, 4, samples, state), RandBLAS::Error);
+    EXPECT_THROW(sample_indices_iid(-2, good_cdf, 4, samples, state), RandBLAS::Error);
+    EXPECT_THROW(sample_indices_iid<float>(2, nullptr, 4, samples, state), RandBLAS::Error);
+    EXPECT_THROW(sample_indices_iid(2, good_cdf, -1, samples, state), RandBLAS::Error);
+    EXPECT_THROW(sample_indices_iid<float>(2, good_cdf, 4, static_cast<int64_t*>(nullptr), state), RandBLAS::Error);
+
+    // Reject a CDF whose last entry fell short of 1.0 due to rounding (such as
+    // 41.0f * (1.0f / 41.0f)) or exceeded 1.0, or starts below 0.
+    float short_cdf[2] = {1.0f / 41.0f, 41.0f * (1.0f / 41.0f)};
+    ASSERT_LT(short_cdf[1], 1.0f);
+    EXPECT_THROW(sample_indices_iid(2, short_cdf, 4, samples, state), RandBLAS::Error);
+
+    float over_cdf[2] = {0.5f, 1.0f + std::numeric_limits<float>::epsilon()};
+    EXPECT_THROW(sample_indices_iid(2, over_cdf, 4, samples, state), RandBLAS::Error);
+
+    float neg_cdf[2] = {-0.01f, 1.0f};
+    EXPECT_THROW(sample_indices_iid(2, neg_cdf, 4, samples, state), RandBLAS::Error);
+
+    float nan_cdf[2] = {0.5f, std::numeric_limits<float>::quiet_NaN()};
+    EXPECT_THROW(sample_indices_iid(2, nan_cdf, 4, samples, state), RandBLAS::Error);
+
+    // k == 0 is a valid no-op that leaves RNGState untouched even with null samples.
+    auto next_zero = sample_indices_iid<float>(2, good_cdf, 0, static_cast<int64_t*>(nullptr), state);
+    EXPECT_EQ(next_zero, state);
+
+    // Exact multiple of len_c advances counter by k / len_c, matching partial-block rounding up.
+    auto next_exact = sample_indices_iid(2, good_cdf, 4, samples, state);
+    EXPECT_EQ(next_exact.counter.v[0], state.counter.v[0] + 1);
+    auto next_five_buf = std::vector<int32_t>(5, -1);
+    auto next_five = sample_indices_iid(2, good_cdf, 5, next_five_buf.data(), state);
+    EXPECT_EQ(next_five.counter.v[0], state.counter.v[0] + 2);
+    for (int32_t s : next_five_buf) {
+        EXPECT_GE(s, 0);
+        EXPECT_LT(s, 2);
+    }
+}
+
+TEST_F(TestSampleIndices, sample_indices_iid_two_weight_41_and_49_ks) {
+    using RandBLAS::testing::KolmogorovSmirnovConstants::critical_value_rep_mutator;
+    int64_t num_samples = 100000;
+    double sig = 1e-4;
+    const double crit = critical_value_rep_mutator(num_samples, sig);
+
+    // Float {1, 40} with default Philox4x32.
+    {
+        std::vector<float> cdf = {1.0f, 40.0f};
+        weights_to_cdf(2, cdf.data());
+        std::vector<int64_t> samples(num_samples, -1);
+        sample_indices_iid(2, cdf.data(), num_samples, samples.data(), RNGState(0));
+        for (int64_t s : samples) {
+            ASSERT_GE(s, 0);
+            ASSERT_LT(s, 2);
+        }
+        index_set_kolmogorov_smirnov_tester(samples, cdf, crit);
+    }
+
+    // Double {1, 48} with default Philox4x32 and with Philox4x64.
+    {
+        std::vector<double> cdf = {1.0, 48.0};
+        weights_to_cdf(2, cdf.data());
+        for (bool use_64bit : {false, true}) {
+            std::vector<int64_t> samples(num_samples, -1);
+            if (use_64bit) {
+                sample_indices_iid(2, cdf.data(), num_samples, samples.data(), RNGState<r123::Philox4x64>(0));
+            } else {
+                sample_indices_iid(2, cdf.data(), num_samples, samples.data(), RNGState<r123::Philox4x32>(0));
+            }
+            int64_t count0 = 0;
+            for (int64_t s : samples) {
+                ASSERT_GE(s, 0);
+                ASSERT_LT(s, 2);
+                if (s == 0) ++count0;
+            }
+            double empirical_p0 = static_cast<double>(count0) / static_cast<double>(num_samples);
+            EXPECT_LT(std::abs(empirical_p0 - cdf[0]), crit);
+        }
+    }
+}
+
+TEST_F(TestSampleIndices, r123ext_u01_matches_r123_and_stays_in_unit_interval) {
+    // u01::generate must require an explicit scalar type parameter (not infer it
+    // from the CBRNG counter width).
+    static_assert(!u01_generate_without_explicit_scalar<r123::Philox4x32>);
+    static_assert(!u01_generate_without_explicit_scalar<r123::Philox4x64>);
+
+    {
+        r123::Philox4x32 gen;
+        r123::Philox4x32::ctr_type ctr{{7, 0, 0, 0}};
+        r123::Philox4x32::key_type key{{42, 0}};
+        auto got_f = r123ext::u01::generate<float>(gen, ctr, key);
+        auto ref_f = r123::u01all<float>(gen(ctr, key));
+        EXPECT_EQ(got_f, ref_f);
+        for (float v : got_f) {
+            EXPECT_GT(v, 0.0f);
+            EXPECT_LE(v, 1.0f);
+        }
+        auto got_d = r123ext::u01::generate<double>(gen, ctr, key);
+        auto ref_d = r123::u01all<double>(gen(ctr, key));
+        EXPECT_EQ(got_d, ref_d);
+        for (double v : got_d) {
+            EXPECT_GT(v, 0.0);
+            EXPECT_LT(v, 1.0);
+        }
+    }
+    {
+        r123::Philox4x64 gen;
+        r123::Philox4x64::ctr_type ctr{{7, 0, 0, 0}};
+        r123::Philox4x64::key_type key{{42, 0}};
+        auto got_f = r123ext::u01::generate<float>(gen, ctr, key);
+        auto ref_f = r123::u01all<float>(gen(ctr, key));
+        EXPECT_EQ(got_f, ref_f);
+        for (float v : got_f) {
+            EXPECT_GT(v, 0.0f);
+            EXPECT_LE(v, 1.0f);
+        }
+        auto got_d = r123ext::u01::generate<double>(gen, ctr, key);
+        auto ref_d = r123::u01all<double>(gen(ctr, key));
+        EXPECT_EQ(got_d, ref_d);
+        for (double v : got_d) {
+            EXPECT_GT(v, 0.0);
+            EXPECT_LE(v, 1.0);
+        }
+    }
+}
