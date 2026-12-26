@@ -29,11 +29,8 @@ Sketching dense matrices and vectors
 RandBLAS has adaptions of GEMM, GEMV, and SYMM when one of their matrix operands is a sketching operator.
 These adaptations are provided through overloaded functions named sketch_general, sketch_vector, and sketch_symmetric.
 
-Out of the functions presented here, only sketch_general has low-level implementations;
-sketch_vector and sketch_symmetric are basic wrappers around sketch_general, and are provided
-to make implementations less error-prone when porting code that currently uses BLAS
-or a BLAS-like interface.
-
+``sketch_vector`` and the full-storage overloads of ``sketch_symmetric`` call ``sketch_general``.
+The ``blas::Uplo`` overloads of ``sketch_symmetric`` use specialized kernels that read only the specified triangle.
 
 
 Analogs to GEMM
