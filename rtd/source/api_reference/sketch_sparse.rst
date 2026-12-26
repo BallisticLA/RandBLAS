@@ -169,5 +169,9 @@ Deterministic operations
     :animate: fade-in-slide-down
     :color: light
 
+    Within each CSR row the column indices must be strictly increasing.
+    Within each CSC column the row indices must be strictly increasing.
+    The default validation checks this condition and rejects duplicate indices.
+
     .. doxygenfunction:: RandBLAS::sparse_data::trsm(blas::Layout layout, blas::Op opA, T alpha, const SpMat &A, blas::Uplo uplo, blas::Diag diag, int64_t n, T *B, int64_t ldb, int validation_mode = 1)
       :project: RandBLAS
