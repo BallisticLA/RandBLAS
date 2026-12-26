@@ -37,6 +37,7 @@
 #include <Random123/uniform.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <iostream>
 #include <iomanip>
@@ -502,23 +503,40 @@ T sqrt_epsilon() {
 /// 
 /// @endverbatim
 /// On exit, \math{w} is a CDF suitable for use with sample_indices_iid.
+/// Prefix sums are compensated before normalization. Adjacent probabilities
+/// can still round to the same value in T, especially near one.
 ///
 template <typename T>
 void weights_to_cdf(int64_t n, T* w, T error_if_below = -sqrt_epsilon<T>()) {
     randblas_require(n > 0);
     randblas_require(w != nullptr);
-    T sum = T(0);
+    // Neumaier summation for nonnegative inputs. Keep the original weights
+    // until we know the denominator so only normalized prefixes round to T.
+    using Acc = std::common_type_t<T, double>;
+    struct Prefix {
+        Acc sum = 0;
+        Acc correction = 0;
+
+        void add(Acc val) {
+            const Acc next = sum + val;
+            correction += sum >= val ? (sum - next) + val : (val - next) + sum;
+            sum = next;
+        }
+    };
+    Prefix total;
     for (int64_t i = 0; i < n; ++i) {
-        T val = w[i];
+        const T val = w[i];
         randblas_require(val >= error_if_below);
-        val = std::max(val, T(0));
-        sum += val;
-        w[i] = sum;
+        total.add(std::max(val, T(0)));
     }
-    randblas_require(std::isfinite(sum));
-    randblas_require(sum >= ((T) std::sqrt(n)) * std::numeric_limits<T>::epsilon());
+    const Acc sum = total.sum + total.correction;
+    randblas_require(std::isfinite(sum) && sum <= std::numeric_limits<T>::max());
+    randblas_require(sum >= static_cast<T>(std::sqrt(n)) * std::numeric_limits<T>::epsilon());
+
+    Prefix prefix;
     for (int64_t i = 0; i < n; ++i) {
-        w[i] = (w[i] == sum) ? T(1) : (w[i] / sum);
+        prefix.add(std::max(w[i], T(0)));
+        w[i] = static_cast<T>((prefix.sum + prefix.correction) / sum);
     }
     return;
 }
