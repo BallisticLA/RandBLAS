@@ -552,7 +552,7 @@ state_t sample_indices_iid(int64_t n, const T* cdf, int64_t k, sint_t* samples, 
     auto [ctr, key] = state;
     using RNG = typename state_t::generator;
     RNG gen;
-    auto rv_array = r123ext::u01::generate<RNG, T>(gen, ctr, key);
+    auto rv_array = r123ext::u01::generate<T>(gen, ctr, key);
     int64_t len_c = (int64_t) state.len_c;
     int64_t rv_index = 0;
     for (int64_t i = 0; i < k; ++i) {
@@ -569,7 +569,7 @@ state_t sample_indices_iid(int64_t n, const T* cdf, int64_t k, sint_t* samples, 
         if (rv_index == len_c) {
             ctr.incr(1);
             if (i + 1 < k) {
-                rv_array = r123ext::u01::generate<RNG, T>(gen, ctr, key);
+                rv_array = r123ext::u01::generate<T>(gen, ctr, key);
             }
             rv_index = 0;
         }

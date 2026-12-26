@@ -719,6 +719,13 @@ void check_extreme_cdf_sampling(int total_weight) {
     }
 }
 
+template <typename RNG>
+concept u01_generate_without_explicit_scalar = requires(
+    RNG &g, typename RNG::ctr_type c, typename RNG::key_type k
+) {
+    r123ext::u01::generate(g, c, k);
+};
+
 } // namespace
 
 TEST_F(TestSampleIndices, weights_to_cdf_exact_unit_endpoint) {
@@ -904,18 +911,23 @@ TEST_F(TestSampleIndices, sample_indices_iid_two_weight_41_and_49_ks) {
 }
 
 TEST_F(TestSampleIndices, r123ext_u01_matches_r123_and_stays_in_unit_interval) {
+    // u01::generate must require an explicit scalar type parameter (not infer it
+    // from the CBRNG counter width).
+    static_assert(!u01_generate_without_explicit_scalar<r123::Philox4x32>);
+    static_assert(!u01_generate_without_explicit_scalar<r123::Philox4x64>);
+
     {
         r123::Philox4x32 gen;
         r123::Philox4x32::ctr_type ctr{{7, 0, 0, 0}};
         r123::Philox4x32::key_type key{{42, 0}};
-        auto got_f = r123ext::u01::generate(gen, ctr, key);
+        auto got_f = r123ext::u01::generate<float>(gen, ctr, key);
         auto ref_f = r123::u01all<float>(gen(ctr, key));
         EXPECT_EQ(got_f, ref_f);
         for (float v : got_f) {
             EXPECT_GT(v, 0.0f);
             EXPECT_LE(v, 1.0f);
         }
-        auto got_d = r123ext::u01::generate<r123::Philox4x32, double>(gen, ctr, key);
+        auto got_d = r123ext::u01::generate<double>(gen, ctr, key);
         auto ref_d = r123::u01all<double>(gen(ctr, key));
         EXPECT_EQ(got_d, ref_d);
         for (double v : got_d) {
@@ -927,7 +939,14 @@ TEST_F(TestSampleIndices, r123ext_u01_matches_r123_and_stays_in_unit_interval) {
         r123::Philox4x64 gen;
         r123::Philox4x64::ctr_type ctr{{7, 0, 0, 0}};
         r123::Philox4x64::key_type key{{42, 0}};
-        auto got_d = r123ext::u01::generate(gen, ctr, key);
+        auto got_f = r123ext::u01::generate<float>(gen, ctr, key);
+        auto ref_f = r123::u01all<float>(gen(ctr, key));
+        EXPECT_EQ(got_f, ref_f);
+        for (float v : got_f) {
+            EXPECT_GT(v, 0.0f);
+            EXPECT_LE(v, 1.0f);
+        }
+        auto got_d = r123ext::u01::generate<double>(gen, ctr, key);
         auto ref_d = r123::u01all<double>(gen(ctr, key));
         EXPECT_EQ(got_d, ref_d);
         for (double v : got_d) {

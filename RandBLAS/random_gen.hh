@@ -168,10 +168,8 @@ struct u01
 {
     /** Generate a sequence of random values and transform to (0.0, 1.0].
      *
-     * @tparam RNG a random123 CBRNG type
-     * @tparam T the output floating-point type. Defaults to float for 32-bit
-     *           counter elements and double for 64-bit counter elements;
-     *           specify explicitly to avoid truncating wider output types.
+     * @tparam T the output floating-point type (must be specified explicitly)
+     * @tparam RNG a random123 CBRNG type (deduced from rng)
      *
      * @param[in] rng: a random123 CBRNG instance used to generate the sequence
      * @param[in] c: CBRNG counter
@@ -179,8 +177,7 @@ struct u01
      *
      * @returns a std::array<T,N> where N is the CBRNG's ctr_type::static_size.
      */
-    template <typename RNG, typename T = typename std::conditional
-        <sizeof(typename RNG::ctr_type::value_type) == sizeof(uint32_t), float, double>::type>
+    template <typename T, typename RNG>
     static
     auto generate(
         RNG &rng,
