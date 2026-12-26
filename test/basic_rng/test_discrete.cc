@@ -826,6 +826,47 @@ TEST_F(TestSampleIndices, sample_indices_iid_preserves_direct_u01_precision) {
     }
 }
 
+TEST_F(TestSampleIndices, uniform_index_validation) {
+    RNGState state(123);
+    int32_t sample = -1;
+    int32_t *none = nullptr;
+    float *no_signs = nullptr;
+    constexpr int64_t limit = int64_t{1} << 31;
+    EXPECT_THROW(sample_indices_iid_uniform(0, 1, &sample, state), RandBLAS::Error);
+    EXPECT_THROW(sample_indices_iid_uniform(-1, 1, &sample, state), RandBLAS::Error);
+    EXPECT_THROW(sample_indices_iid_uniform(2, -1, &sample, state), RandBLAS::Error);
+    EXPECT_THROW(sample_indices_iid_uniform(2, 1, none, state), RandBLAS::Error);
+    EXPECT_THROW(sample_indices_iid_uniform(2, 1, &sample, no_signs, state), RandBLAS::Error);
+    EXPECT_THROW(sample_indices_iid_uniform(limit + 1, 1, &sample, state), RandBLAS::Error);
+    EXPECT_THROW(RandBLAS::repeated_fisher_yates(1, limit + 1, 1, &sample, state), RandBLAS::Error);
+    EXPECT_EQ(sample_indices_iid_uniform(2, 0, none, state), state);
+    EXPECT_EQ(sample_indices_iid_uniform(2, 0, none, no_signs, state), state);
+    EXPECT_EQ(sample, -1);
+    sample_indices_iid_uniform(limit, 1, &sample, state);
+    EXPECT_GE(sample, 0);
+}
+
+TEST_F(TestSampleIndices, sparse_index_type_boundary) {
+    RNGState state(123);
+    int8_t rows[128], cols[128];
+    double vals[128];
+    int64_t nnz = 0;
+    auto sample = [&](int64_t n) {
+        RandBLAS::SparseDist dist(1, n, 1, RandBLAS::Axis::Long);
+        RandBLAS::fill_sparse_unpacked(dist, 1, n, 0, 0, nnz, vals, rows, cols, state);
+    };
+    EXPECT_THROW(sample(129), RandBLAS::Error);
+    sample(128);
+    EXPECT_EQ(nnz, 1);
+    EXPECT_GE(cols[0], 0);
+
+    // The loop count can be one greater than the largest representable index.
+    repeated_fisher_yates(128, 128, 1, rows, state);
+    std::sort(rows, rows + 128);
+    for (int i = 0; i < 128; ++i)
+        EXPECT_EQ(rows[i], i);
+}
+
 TEST_F(TestSampleIndices, sample_indices_iid_validation_and_edge_cases) {
     RNGState state(123);
     float good_cdf[2] = {1.0f / 41.0f, 1.0f};

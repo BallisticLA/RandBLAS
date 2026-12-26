@@ -46,6 +46,7 @@
 #include <cmath>
 #include <cstdint>
 #include <algorithm>
+#include <limits>
 #include <exception>
 #include <unordered_map>
 #include <vector>
@@ -108,14 +109,14 @@ void _considerate_fisher_yates(
     }
     typename state_t::generator gen;
     auto ctr = state.counter;
-    for (sint_t j = 0; j < k; ++j) {
+    for (int64_t j = 0; j < k; ++j) {
         auto rv = gen(ctr, state.key);
         // ^ Array of uint32's, sampled uniformly at random.
         ctr.incr();
         // ^ The counter is incremented every loop, even if this means
         //   we aren't being super efficient in terms of samples.
         auto s = promote_uint_pair(rv[0], rv[1]);
-        sint_t p = j + static_cast<sint_t>(s % (n - j));
+        sint_t p = static_cast<sint_t>(j + s % (n - j));
         // ^ sample from {j, j+1, ...., n - 1}
         work_piv[j] = p;
         std::swap(indices[p], indices[j]);
@@ -124,8 +125,7 @@ void _considerate_fisher_yates(
             vals[j] = (rv[2] % 2 == 0) ? 1.0 : -1.0;
         }
     }
-    for (sint_t j = 1; j <= k; ++j) {
-        sint_t i = k - j;
+    for (int64_t i = k; i-- > 0;) {
         sint_t s = samples[i];
         sint_t p = work_piv[i];
         indices[i] = indices[p];
@@ -196,7 +196,7 @@ static void sample_singleton_vectors(
         }
         if (idxs_minor != nullptr) {
             std::iota(
-                idxs_minor + begin, idxs_minor + end, static_cast<sint_t>(begin)
+                idxs_minor + begin, idxs_minor + end, begin
             );
         }
     }
@@ -215,6 +215,8 @@ static state_t repeated_fisher_yates(
     bool apply_sort
 ) {
     randblas_error_if(vec_nnz > dim_major);
+    // Check the index range before any thread enters the uniform sampler.
+    randblas_require(dim_major > 0 && dim_major - 1 <= std::numeric_limits<sint_t>::max());
     const int64_t full_incr = safe_int_product(dim_minor, vec_nnz);
     if (vals != nullptr) {
         randblas_require(state.len_c >= 4);
@@ -264,7 +266,7 @@ static state_t repeated_fisher_yates(
     {
         const int tid = randblas_get_thread_num();
         sint_t *perm = perm_works.data() + tid * dim_major;
-        std::iota(perm, perm + dim_major, sint_t{0});
+        std::iota(perm, perm + dim_major, int64_t{0});
         #pragma omp for schedule(static)
         for (int64_t i = 0; i < dim_minor; ++i) {
             sample_lane(i, tid);
@@ -762,6 +764,9 @@ state_t fill_sparse_unpacked(
         return seed_state;
     }
     randblas_require(seed_state.len_c >= 4);
+    // Temporary lanes hold full major coordinates and local vector indices.
+    randblas_require(dim_major - 1 <= std::numeric_limits<sint_t>::max());
+    randblas_require(num_major_sub - 1 <= std::numeric_limits<sint_t>::max());
 
     // Skip the RNG counter past the num_major_off major-axis vectors we don't need.
     // Both the Fisher-Yates path (vec_nnz > 1) and the i.i.d.-uniform path (vec_nnz == 1
@@ -857,9 +862,9 @@ state_t fill_sparse_unpacked(
         const int64_t lane_count  = (D.major_axis == Axis::Short) ? vec_nnz : lane_counts[i];
         for (int64_t j = 0; j < lane_count; ++j) {
             const int64_t read = lane_offset + j;
-            const sint_t local_major = idxs_major[read] - static_cast<sint_t>(dim_major_off);
-            if (0 <= local_major && local_major < static_cast<sint_t>(dim_major_sub)) {
-                idxs_major[nnz] = local_major;
+            const int64_t local_major = idxs_major[read] - dim_major_off;
+            if (0 <= local_major && local_major < dim_major_sub) {
+                idxs_major[nnz] = static_cast<sint_t>(local_major);
                 idxs_minor[nnz] = static_cast<sint_t>(i);
                 vals[nnz] = vals[read];
                 ++nnz;
