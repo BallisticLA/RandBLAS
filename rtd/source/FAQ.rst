@@ -154,7 +154,10 @@ C++ idioms and features we don't use
  * Inheritance (with the sole exception of :cpp:any:`RandBLAS::exceptions::Error`).
  * Private or protected members of structs.
  * Shared pointers.
- * Instance methods for structs (with the exceptions of constructors and destructors).
+ * Instance methods for structs, with these exceptions: constructors, destructors, and assignment and
+   comparison operators; ``sample`` in :cpp:any:`RandBLAS::DenseDist` and :cpp:any:`RandBLAS::SparseDist`;
+   and a few methods of the sparse matrix types, such as ``reserve``, ``deepcopy``, ``transpose``, and
+   format conversions like ``as_owning_csr``.
 
 
 Naming conventions to resolve function overloading

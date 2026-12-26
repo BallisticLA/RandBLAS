@@ -15,6 +15,8 @@ using RandBLAS::RNGState;
 #include <iostream>
 #include <vector>
 #include <algorithm>
+#include <random>
+#include <tuple>
 #include <gtest/gtest.h>
 
 // MARK: Cholesky
@@ -309,13 +311,13 @@ class TestHandrolledEigvals : public ::testing::Test {
         std::vector<T> ourwork(2*n, 0.0);
         std::vector<T> subwork{};
         T tol = 1e-3;
-        RNGState state(key + 1);
         T p_fail = (n < 500) ? (T) 1e-6 : (T) 0.5;
         // ^ This affects the number of iterations that will be used in the power method. That number is
         //   max{#iterations to succeed in expectation, #iterations to succeed with some probability}.
         //   Large values of p_fail (like p_fail = 0.5) just say "succeed in expectation."
-        auto [lambda_max, lambda_min, ignore] = RandBLAS::testing::exeigs_powermethod(
-            n, A.data(), ourwork.data(), tol, p_fail, state, subwork
+        std::mt19937 engine(key + 1);
+        auto [lambda_max, lambda_min] = RandBLAS::testing::exeigs_powermethod(
+            n, A.data(), ourwork.data(), tol, p_fail, engine, subwork
         );
 
         std::cout << "min_comp / min_actual = " << lambda_min / eigvals_expect[n-1] << std::endl;

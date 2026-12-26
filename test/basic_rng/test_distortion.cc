@@ -41,6 +41,7 @@ using namespace RandBLAS::testing;
 
 #include <iostream>
 #include <vector>
+#include <random>
 #include <gtest/gtest.h>
 
 
@@ -65,8 +66,10 @@ class TestSubspaceDistortion : public ::testing::Test {
         std::vector<T> subwork{};
         T powermethod_reltol = 1e-2;
         T powermethod_failprob = 1e-6;
-        auto [lambda_max, lambda_min, ignore] = exeigs_powermethod(
-            N, G.data(), eigvecs.data(), powermethod_reltol, powermethod_failprob, state, subwork
+        // The power method's start vectors must not reuse the random numbers in S.
+        std::mt19937 engine(key);
+        auto [lambda_max, lambda_min] = exeigs_powermethod(
+            N, G.data(), eigvecs.data(), powermethod_reltol, powermethod_failprob, engine, subwork
         );
         T sigma_max = std::sqrt(lambda_max);
         T sigma_min = std::sqrt(lambda_min);
