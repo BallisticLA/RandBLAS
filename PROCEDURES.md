@@ -5,13 +5,9 @@ This file provides the procedures for releasing a new version of RandBLAS. The p
 
 # Defining a new release
 
-I think this just requires making a git tag. Tags of the form X.Y.Z should work out of the box.
-Tags with prerelease info (like alpha, beta, etc..) might require reworking the string 
-parsing in RandBLAS/CMake/rb_version.cmake.
+Before tagging X.Y.Z, set the fallback version in `CMake/rb_version.cmake` and the expected version in `.github/workflows/downstream-consumer.yml` to X.Y.Z. The Linux consumer job installs a Git archive and requests that exact version from the installed package. Confirm the job passes on the release commit.
 
-This ends up being simpler than CVXPY's method of defining new releases, which requires data
-specified manually in cvxpy/setup/versioning.py, while we infer that data from a tag with the
-help of ``git describe``. 
+Tag that commit `X.Y.Z`. Git checkouts use `git describe` when available. Source archives and checkouts without a reachable version tag use the fallback. The parser assumes numeric release tags.
 
 # Writing release notes
 

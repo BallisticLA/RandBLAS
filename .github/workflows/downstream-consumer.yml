@@ -23,10 +23,12 @@ jobs:
           cxx: g++
           blas-backend: openblas
 
-      - name: build and install RandBLAS
+      - name: build and install RandBLAS from a source archive
         shell: bash
         run: |
           set -euxo pipefail
+          mkdir ../RandBLAS-source
+          git archive HEAD | tar -x -C ../RandBLAS-source
           cd ..
           mkdir RandBLAS-build
           cd RandBLAS-build
@@ -35,7 +37,7 @@ jobs:
             -Dblaspp_DIR="${blaspp_DIR}" \
             -DRandom123_DIR="${Random123_DIR}" \
             -DCMAKE_INSTALL_PREFIX="$(pwd)/../RandBLAS-install" \
-            "$(pwd)/../RandBLAS"
+            "$(pwd)/../RandBLAS-source"
           make -j"$(nproc)" install
 
       - name: configure and build downstream smoke test
@@ -47,6 +49,7 @@ jobs:
           cd build
           cmake \
             -DCMAKE_BUILD_TYPE=Release \
+            -DEXPECT_RANDBLAS_VERSION=1.2.0 \
             -DCMAKE_PREFIX_PATH="$(pwd)/../../../../RandBLAS-install" \
             -Dblaspp_DIR="${blaspp_DIR}" \
             -DRandom123_DIR="${Random123_DIR}" \
