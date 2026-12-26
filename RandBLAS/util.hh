@@ -37,6 +37,7 @@
 #include <Random123/uniform.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <iomanip>
 #include <type_traits>
@@ -504,22 +505,22 @@ T sqrt_epsilon() {
 ///
 template <typename T>
 void weights_to_cdf(int64_t n, T* w, T error_if_below = -sqrt_epsilon<T>()) {
-    T sum = 0.0;
+    randblas_require(n > 0);
+    randblas_require(w != nullptr);
+    T sum = T(0);
     for (int64_t i = 0; i < n; ++i) {
         T val = w[i];
         randblas_require(val >= error_if_below);
-        val = std::max(val, (T) 0.0);
+        val = std::max(val, T(0));
         sum += val;
         w[i] = sum;
     }
+    randblas_require(std::isfinite(sum));
     randblas_require(sum >= ((T) std::sqrt(n)) * std::numeric_limits<T>::epsilon());
-    blas::scal(n, ((T)1.0) / sum, w, 1);
+    for (int64_t i = 0; i < n; ++i) {
+        w[i] = (w[i] == sum) ? T(1) : (w[i] / sum);
+    }
     return;
-}
-
-template <typename TO, typename TI>
-static inline TO uneg11_to_u01(TI in) {
-    return ((TO) in + (TO) 1.0)/ ((TO) 2.0);
 }
 
 // =============================================================================
@@ -538,20 +539,38 @@ static inline TO uneg11_to_u01(TI in) {
 /// @endverbatim
 template <typename T, SignedInteger sint_t, typename state_t = RNGState<DefaultRNG>>
 state_t sample_indices_iid(int64_t n, const T* cdf, int64_t k, sint_t* samples, const state_t &state) {
+    randblas_require(n > 0);
+    randblas_require(n - 1 <= static_cast<int64_t>(std::numeric_limits<sint_t>::max()));
+    randblas_require(cdf != nullptr);
+    randblas_require(k >= 0);
+    randblas_require(k == 0 || samples != nullptr);
+    randblas_require(cdf[0] >= T(0));
+    randblas_require(cdf[n - 1] == T(1));
+    if (k == 0) {
+        return state;
+    }
     auto [ctr, key] = state;
     using RNG = typename state_t::generator;
     RNG gen;
-    auto rv_array = r123ext::uneg11::generate(gen, ctr, key);
+    auto rv_array = r123ext::u01::generate<RNG, T>(gen, ctr, key);
     int64_t len_c = (int64_t) state.len_c;
     int64_t rv_index = 0;
     for (int64_t i = 0; i < k; ++i) {
-        auto random_unif01 = uneg11_to_u01<T>(rv_array[rv_index]);
-        sint_t sample_index = std::lower_bound(cdf, cdf + n, random_unif01) - cdf;
+        T random_unif01 = rv_array[rv_index];
+        // r123ext::u01 maps raw CBRNG outputs directly to (0, 1] in type T, avoiding
+        // [-1, 1] -> [0, 1] interval-conversion precision loss and never returning 0.
+        // Searching [cdf, cdf + n - 1) with cdf[n - 1] == 1 guarantees an index in
+        // {0, ..., n - 1} and skips any leading, interior, or trailing zero-weight entries.
+        sint_t sample_index = static_cast<sint_t>(
+            std::lower_bound(cdf, cdf + (n - 1), random_unif01) - cdf
+        );
         samples[i] = sample_index;
         rv_index += 1;
         if (rv_index == len_c) {
             ctr.incr(1);
-            rv_array = r123ext::uneg11::generate(gen, ctr, key);
+            if (i + 1 < k) {
+                rv_array = r123ext::u01::generate<RNG, T>(gen, ctr, key);
+            }
             rv_index = 0;
         }
     }

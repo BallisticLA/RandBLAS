@@ -163,6 +163,34 @@ struct uneg11
     }
 };
 
+/// Generate a sequence of random values and transform to (0.0, 1.0].
+struct u01
+{
+    /** Generate a sequence of random values and transform to (0.0, 1.0].
+     *
+     * @tparam RNG a random123 CBRNG type
+     * @tparam T the output floating-point type. Defaults to float for 32-bit
+     *           counter elements and double for 64-bit counter elements;
+     *           specify explicitly to avoid truncating wider output types.
+     *
+     * @param[in] rng: a random123 CBRNG instance used to generate the sequence
+     * @param[in] c: CBRNG counter
+     * @param[in] k: CBRNG key
+     *
+     * @returns a std::array<T,N> where N is the CBRNG's ctr_type::static_size.
+     */
+    template <typename RNG, typename T = typename std::conditional
+        <sizeof(typename RNG::ctr_type::value_type) == sizeof(uint32_t), float, double>::type>
+    static
+    auto generate(
+        RNG &rng,
+        typename RNG::ctr_type const &c,
+        typename RNG::key_type const &k
+    ) {
+        return r123::u01all<T>(rng(c,k));
+    }
+};
+
 /// @}
 
 } // end of namespace r123ext
