@@ -734,6 +734,27 @@ TEST_F(TestSampleIndices, weights_to_cdf_exact_unit_endpoint) {
     check_weights_to_cdf_exact_sums<double>({41, 49, 98});
 }
 
+TEST_F(TestSampleIndices, weights_to_cdf_recovers_small_increments) {
+    auto check = []<typename T>() {
+        // Adding half an ulp to one repeatedly leaves a naive sum at one.
+        // Together these four increments change both the prefix and the total.
+        const T eps = std::numeric_limits<T>::epsilon();
+        const T h = eps / 2;
+        T w[] = {1, h, h, 0, h, h, 1, 0};
+        weights_to_cdf(8, w);
+        const T total = 2 + 2 * eps;
+        EXPECT_EQ(w[0], 1 / total);
+        EXPECT_EQ(w[2], (1 + eps) / total);
+        EXPECT_EQ(w[3], w[2]);
+        EXPECT_EQ(w[5], (1 + 2 * eps) / total);
+        EXPECT_EQ(w[6], 1);
+        EXPECT_EQ(w[7], 1);
+        EXPECT_TRUE(std::is_sorted(w, w + 8));
+    };
+    check.operator()<float>();
+    check.operator()<double>();
+}
+
 TEST_F(TestSampleIndices, weights_to_cdf_validation_errors) {
     double w_ok[2] = {1.0, 40.0};
     EXPECT_THROW(weights_to_cdf(0, w_ok), RandBLAS::Error);
