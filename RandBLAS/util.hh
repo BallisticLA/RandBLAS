@@ -37,6 +37,7 @@
 #include <Random123/uniform.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <iostream>
 #include <iomanip>
@@ -584,7 +585,12 @@ inline std::uint64_t promote_uint_pair(std::uint32_t a, std::uint32_t b) {
 
 template <typename T, SignedInteger sint_t, bool WriteRademachers = true, typename state_t = RNGState<DefaultRNG>>
 state_t sample_indices_iid_uniform(int64_t n, int64_t k, sint_t* samples, T* rademachers, const state_t &state) {
+    randblas_require(n > 0);
+    randblas_require(n - 1 <= std::numeric_limits<sint_t>::max());
+    randblas_require(k >= 0);
+    randblas_require(k == 0 || samples != nullptr);
     if constexpr (WriteRademachers) {
+        randblas_require(k == 0 || rademachers != nullptr);
         randblas_require(state.len_c >= 4);
     } else {
         randblas_require(state.len_c >= 2);
@@ -609,6 +615,8 @@ state_t sample_indices_iid_uniform(int64_t n, int64_t k, sint_t* samples, T* rad
 
 // =============================================================================
 /// @verbatim embed:rst:leading-slashes
+/// Requires positive n, nonnegative k and an output type that can represent n - 1.
+/// For k = 0, samples may be null and the state is unchanged.
 /// This function overwrites :math:`\ttt{samples}` with :math:`k` (independent) samples from the
 /// uniform distribution over :math:`\{0, \ldots, n - 1\}.` The returned RNGState should
 /// be used for the next call to a random sampling function whose output should be statistically
