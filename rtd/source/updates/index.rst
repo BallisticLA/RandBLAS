@@ -13,6 +13,39 @@ RandBLAS follows `Semantic Versioning <https://semver.org>`_. Any function docum
 on this website is part of the public API. There are many functions which are not
 part of our public API, but could be added to it if there is user interest. 
 
+RandBLAS 1.2
+------------
+
+**Sampling and reproducibility**
+
+You can now sample a rectangular window of a sparse sketching operator without first materializing the whole operator. Given the same distribution and seed, the entries agree with the corresponding entries of the full sample. RandBLAS can also generate sparse operators in parallel. Changing the OpenMP thread count leaves the sample and returned RNG state unchanged.
+
+To reproduce experiments, record the RandBLAS version along with the seed. Changes to sparse index generation and weighted sampling mean that a seed from 1.1 can give different results in 1.2.
+
+* ``sample_indices_iid`` now draws directly from :math:`(0,1]`. A draw of one could previously return the out-of-bounds index 2 for single-precision weights of 1 and 40. ``weights_to_cdf`` now ends at exactly one. If you supply your own CDF, make sure it is nondecreasing, starts at a nonnegative value and ends at exactly one.
+* ``weights_to_cdf`` uses compensated sums for the total and each prefix. With :math:`2^{25}` single-precision unit weights the midpoint is now 0.5. Individual increments can still disappear when the normalized CDF is rounded to single precision. Use double precision when you need to distinguish closely spaced thresholds.
+* ``sample_indices_iid_uniform`` checks that the output type can represent every possible index. A signed 32-bit index suffices for :math:`2^{31}` choices, since the first index is zero.
+
+**Matrix products**
+
+When you store only one triangle of a symmetric matrix, pass ``blas::Uplo::Upper`` or ``blas::Uplo::Lower`` to ``sketch_symmetric``. The other triangle is never read. The overloads for fully stored matrices remain available. For symmetric sparse data, see ``spsymm``.
+
+The new ``spgemm`` computes a dense result from two sparse operands. It requires Intel oneMKL, as does sketching sparse data with a sparse operator. You can still sketch sparse data with a dense operator without MKL.
+
+**Installation**
+
+The repository includes installers for Linux and macOS (``installers/install.sh``) and Windows (``installers/install.ps1``). They use the BallisticLA forks of BLAS++ and, where needed, LAPACK++. See `INSTALL.md <https://github.com/BallisticLA/RandBLAS/blob/main/INSTALL.md>`_ for backend choices and manual installation.
+
+**Deprecation**
+
+``fill_sparse_unpacked_nosub`` remains available through the 1.x series. To migrate a full-operator call, pass the dimensions of the distribution and two zero offsets to ``fill_sparse_unpacked``.
+
+.. code-block:: cpp
+
+    auto next = RandBLAS::fill_sparse_unpacked(
+        D, D.n_rows, D.n_cols, 0, 0, nnz, vals, rows, cols, seed_state
+    );
+
 RandBLAS 1.1
 ------------
 *Original release date: November 2, 2025. Release manager: Riley Murray.*

@@ -290,6 +290,7 @@ struct DenseDist {
     ///  @verbatim embed:rst:leading-slashes
     ///  The fill order (row major or column major) implied by major_axis,
     ///  n_rows, and n_cols, according to the following table.
+    ///
     ///        .. list-table::
     ///           :widths: 34 33 33
     ///           :header-rows: 1
